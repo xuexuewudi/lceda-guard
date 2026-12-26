@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "lceda-guard"
+version = "0.1.0"
+description = "嘉立创EDA专业版 CLI 工程防呆审计、网表零回归比对与本地库存 BOM 对账工具"
+readme = "README.md"
+requires-python = ">=3.9"
+license = {text = "MIT"}
+dependencies = [
+    "openpyxl>=3.1.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/xuexuewudi/lceda-guard"
+Repository = "https://github.com/xuexuewudi/lceda-guard"
+
+[project.scripts]
+lceda-guard = "lceda_guard.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
