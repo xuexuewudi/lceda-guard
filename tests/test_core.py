@@ -1,8 +1,14 @@
-"""Unit tests for lceda-guard core netlist diff & offline audit logic."""
+"""Unit & offline integration tests for lceda-guard."""
 
 import unittest
+from pathlib import Path
 
-from lceda_guard.netlist_diff import diff_netlists
+from lceda_guard.eprj3_parser import audit_epro2_offline, parse_epro2
+from lceda_guard.netlist_diff import diff_netlists, load_snapshot
+
+ROOT = Path(__file__).resolve().parent.parent
+T12_EPRO2 = ROOT / "examples" / "ProPrj_STM32_T12_Desktop_Station_2026-12-26.epro2"
+T12_BASELINE = ROOT / "examples" / "t12_baseline_netlist.json"
 
 
 class TestNetlistDiff(unittest.TestCase):
@@ -30,6 +36,25 @@ class TestNetlistDiff(unittest.TestCase):
         self.assertEqual(len(res.renamed_nets), 1)
         self.assertEqual(res.renamed_nets[0]["from"], "BZ_POS")
         self.assertEqual(res.renamed_nets[0]["to"], "BUZ_DRV")
+
+
+class TestOfflineEpro2(unittest.TestCase):
+    def test_t12_offline_netlist_matches_live_cli_baseline(self) -> None:
+        self.assertTrue(T12_EPRO2.is_file(), "T12 .epro2 archive missing")
+        parsed = parse_epro2(T12_EPRO2)
+        self.assertEqual(parsed.component_count, 82)
+        self.assertEqual(parsed.pad_count, 237)
+        self.assertEqual(parsed.net_count, 37)
+
+        baseline = load_snapshot(T12_BASELINE)
+        res = diff_netlists(baseline["nets"], parsed.nets)
+        self.assertTrue(res.exact_match, f"Offline parser differed from live CLI: {res}")
+
+    def test_t12_offline_audit_passes_with_zero_empty_pads(self) -> None:
+        res = audit_epro2_offline(T12_EPRO2, ignore_empty_refs=["U4"], ignore_empty_pins=["U2.4"])
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["emptyPads"], [])
+        self.assertEqual(res["singlePinNets"], [])
 
 
 if __name__ == "__main__":

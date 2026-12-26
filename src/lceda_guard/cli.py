@@ -11,7 +11,7 @@ from . import __version__
 from .auditor import run_audit
 from .bom_reconciler import export_reconcile_excel, format_reconcile_markdown, reconcile_bom
 from .bridge import LCEDABridge, LCEDACLIError
-from .eprj3_parser import inspect_eprj3
+from .eprj3_parser import audit_epro2_offline, format_offline_audit_markdown, inspect_eprj3
 from .netlist_diff import diff_netlists, extract_live_snapshot, load_snapshot, save_snapshot
 
 
@@ -92,6 +92,24 @@ def _cmd_inspect_eprj3(args: argparse.Namespace) -> int:
     return 0
 
 
+def _cmd_audit_file(args: argparse.Namespace) -> int:
+    res = audit_epro2_offline(
+        args.file,
+        ignore_empty_refs=(args.ignore_refs or "").split(","),
+        ignore_empty_pins=(args.ignore_pins or "").split(","),
+        min_power_mil=args.min_power_mil,
+    )
+    md = format_offline_audit_markdown(res)
+    print(md)
+    if args.report:
+        Path(args.report).write_text(md, encoding="utf-8")
+    if args.json_out:
+        Path(args.json_out).write_text(
+            json.dumps(res, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
+    return 0 if res["passed"] else 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="lceda-guard",
@@ -136,9 +154,18 @@ def build_parser() -> argparse.ArgumentParser:
     s_bom.add_argument("--report", help="导出 Markdown 对账报告路径")
     s_bom.set_defaults(func=_cmd_bom_check)
 
-    s_eprj = sub.add_parser("inspect-eprj3", help="离线解析 .eprj3/.epro 工程归档结构")
-    s_eprj.add_argument("file", help=".eprj3 或 .epro 文件路径")
+    s_eprj = sub.add_parser("inspect-eprj3", help="离线解析 .epro2/.eprj3 工程元数据与规模统计（无需打开 GUI）")
+    s_eprj.add_argument("file", help=".epro2 / .eprj3 / .epro 文件路径")
     s_eprj.set_defaults(func=_cmd_inspect_eprj3)
+
+    s_audf = sub.add_parser("audit-file", help="纯离线执行全板防呆体检（空焊盘/单端网络/电源线宽/丝印 DFM，无需 GUI）")
+    s_audf.add_argument("file", help=".epro2 / .eprj3 / .epro 文件路径")
+    s_audf.add_argument("--ignore-refs", default="", help="忽略未用焊盘检查的位号白名单（逗号分隔，如 U4）")
+    s_audf.add_argument("--ignore-pins", default="", help="忽略特定焊盘白名单（逗号分隔，如 U2.4）")
+    s_audf.add_argument("--min-power-mil", type=float, default=15.0, help="电源网络最小线宽阈值 (mil，默认 15)")
+    s_audf.add_argument("--report", help="导出 Markdown 报告路径")
+    s_audf.add_argument("--json-out", help="导出 JSON 报告路径")
+    s_audf.set_defaults(func=_cmd_audit_file)
 
     return p
 

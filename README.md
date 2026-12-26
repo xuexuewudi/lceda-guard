@@ -25,7 +25,8 @@
 | `lceda-guard snapshot` | **导出工程网表基线快照**（标准化 JSON，按网络与引脚排序） | 为原理图整理、换型改版建立可追溯的黄金基线 |
 | `lceda-guard diff` | **网表逐引脚语义 Diff 回归检查**（精确报告新增/缺失/改名的每一条网络与每一个引脚，非零退出码可直接接入 CI） | 保证原理图重构、AI 修改后 100% 零网表回归错误 |
 | `lceda-guard bom-check` | **本地 Excel 库存驱动的 BOM 缺料对账**（对照工程实时 BOM 与本地库存表，自动按立创编号/型号/规格匹配，输出多工作表缺料采购 Excel & Markdown 报告） | 省去人工核料，避免重复下单或漏买关键器件 |
-| `lceda-guard inspect-eprj3` | **离线 `.eprj3` 工程压缩包解析与基础体检**（无需启动 EDA GUI 即可在 CI/Linux/Windows 离线解析工程结构与基础信息） | 支持无头环境与跨平台 CI 复现 |
+| `lceda-guard inspect-eprj3` | **离线 `.epro2` / `.eprj3` 工程元数据解析**（无需启动 EDA GUI 即可在 CI/Linux/Windows 离线解析工程结构与规模统计） | 支持无头环境与跨平台 CI 复现 |
+| `lceda-guard audit-file` | **纯离线全板防呆体检**（直接解析 `.epro2` 内部 `.epru` 工程流，离线检出空网络焊盘、单端悬空网络、电源细线 PDN、丝印 DFM） | 0.1 秒离线拦截废板隐患，与实时 CLI 网表 100% 一致 |
 
 ---
 
@@ -79,8 +80,13 @@ lceda-guard diff --baseline baseline_netlist.json --sch-uuid <SCH_PAGE_UUID>
 # 4. 对照本地 Excel 库存表生成缺料采购清单
 lceda-guard bom-check --bom project_bom.xlsx --inventory my_stock.xlsx --out bom_reconcile.xlsx
 
-# 5. 离线解析 .eprj3 工程归档
-lceda-guard inspect-eprj3 path/to/project.eprj3
+# 5. 离线解析与纯离线防呆体检（无需安装或打开嘉立创EDA客户端！）
+lceda-guard inspect-eprj3 examples/ProPrj_STM32_T12_Desktop_Station_2026-12-26.epro2
+lceda-guard audit-file examples/ProPrj_STM32_T12_Desktop_Station_2026-12-26.epro2 --ignore-refs U4 --ignore-pins U2.4
+
+# 6. 一键复现全部 3 个独立测试案例与单元测试（< 1 秒完成）
+python examples/run_all_cases.py
+python -m unittest discover -s tests -p "test_*.py" -v
 ```
 
 ---

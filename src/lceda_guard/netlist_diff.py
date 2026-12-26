@@ -59,7 +59,19 @@ def save_snapshot(snapshot: dict[str, Any], out_path: str | Path) -> Path:
 
 
 def load_snapshot(path: str | Path) -> dict[str, Any]:
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    p = Path(path)
+    if p.suffix.lower() in {".epro2", ".eprj3", ".epro"}:
+        from .eprj3_parser import parse_epro2
+
+        parsed = parse_epro2(p)
+        return {
+            "schema": "lceda-guard-netlist/v1",
+            "source": str(p),
+            "componentCount": parsed.component_count,
+            "netCount": parsed.net_count,
+            "nets": parsed.nets,
+        }
+    data = json.loads(p.read_text(encoding="utf-8"))
     if "nets" in data:
         return data
     if "baselineNets" in data:
