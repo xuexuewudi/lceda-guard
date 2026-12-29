@@ -1,13 +1,17 @@
-"""Unit & offline integration tests for lceda-guard."""
+"""Unit, offline integration, and error-handling tests for lceda-guard."""
 
+import tempfile
 import unittest
 from pathlib import Path
 
+from lceda_guard.bom_reconciler import load_bom
+from lceda_guard.cli import main as cli_main
 from lceda_guard.eprj3_parser import audit_epro2_offline, parse_epro2
 from lceda_guard.netlist_diff import diff_netlists, load_snapshot
 
 ROOT = Path(__file__).resolve().parent.parent
 T12_EPRO2 = ROOT / "examples" / "ProPrj_STM32_T12_Desktop_Station_2026-12-26.epro2"
+T12_BROKEN = ROOT / "examples" / "cases" / "case1_t12_broken_r15.epro2"
 T12_BASELINE = ROOT / "examples" / "t12_baseline_netlist.json"
 
 
@@ -55,6 +59,35 @@ class TestOfflineEpro2(unittest.TestCase):
         self.assertTrue(res["passed"])
         self.assertEqual(res["emptyPads"], [])
         self.assertEqual(res["singlePinNets"], [])
+
+    def test_offline_bom_extraction_from_epro2(self) -> None:
+        items = load_bom(T12_EPRO2)
+        total_qty = sum(i.qty for i in items)
+        self.assertEqual(total_qty, 82)
+        lcscs = {i.lcsc for i in items if i.lcsc}
+        self.assertIn("C30878", lcscs)   # TI OPA333AIDBVR
+        self.assertIn("C130005", lcscs)  # TI LP5907QMFX-3.3Q1
+
+
+class TestCLIExitCodesAndErrorHandling(unittest.TestCase):
+    def test_missing_file_returns_exit_code_2(self) -> None:
+        rc = cli_main(["audit-file", "non_existent_project.epro2"])
+        self.assertEqual(rc, 2)
+
+    def test_corrupted_non_zip_file_returns_exit_code_2(self) -> None:
+        with tempfile.NamedTemporaryFile(suffix=".epro2", delete=False) as tf:
+            tf.write(b"not-a-valid-zip-archive")
+            bad_path = Path(tf.name)
+        try:
+            rc = cli_main(["inspect-eprj3", str(bad_path)])
+            self.assertEqual(rc, 2)
+        finally:
+            bad_path.unlink(missing_ok=True)
+
+    def test_broken_r15_case_returns_exit_code_1(self) -> None:
+        if T12_BROKEN.is_file():
+            rc = cli_main(["audit-file", str(T12_BROKEN), "--ignore-refs", "U4", "--ignore-pins", "U2.4"])
+            self.assertEqual(rc, 1)
 
 
 if __name__ == "__main__":

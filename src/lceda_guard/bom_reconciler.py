@@ -86,6 +86,34 @@ def _detect_header_row(rows: list[list[Any]], keywords: list[str]) -> int:
 
 def load_bom(path: str | Path) -> list[BomItem]:
     p = Path(path)
+    if p.suffix.lower() in {".epro2", ".eprj3", ".epro"}:
+        from .eprj3_parser import parse_epro2
+
+        parsed = parse_epro2(p)
+        grouped: dict[tuple[str, str, str], dict[str, Any]] = {}
+        for comp in parsed.components:
+            key = (comp["lcsc"], comp["name"], comp["footprint"])
+            if key not in grouped:
+                grouped[key] = {
+                    "refs": [],
+                    "name": comp["name"],
+                    "footprint": comp["footprint"],
+                    "lcsc": comp["lcsc"],
+                    "desc": comp["value"],
+                }
+            grouped[key]["refs"].append(comp["ref"])
+        return [
+            BomItem(
+                designator=", ".join(sorted(v["refs"])),
+                name=v["name"],
+                footprint=v["footprint"],
+                lcsc=v["lcsc"],
+                qty=len(v["refs"]),
+                desc=v["desc"],
+            )
+            for v in grouped.values()
+        ]
+
     rows: list[list[Any]] = []
     if p.suffix.lower() == ".csv":
         with p.open("r", encoding="utf-8-sig", newline="") as f:
@@ -105,6 +133,8 @@ def load_bom(path: str | Path) -> list[BomItem]:
     c_lcsc = _find_col(headers, ["lcsc", "supplier part", "立创", "编号", "料号"])
     c_qty = _find_col(headers, ["quantity", "qty", "数量", "用量"])
     c_desc = _find_col(headers, ["参数", "说明", "备注", "description", "remark", "note"])
+    c_mpn = _find_col(headers, ["manufacturer part", "mpn", "原厂型号", "厂家型号"])
+    c_val = _find_col(headers, ["value", "值"])
 
     items: list[BomItem] = []
     for r in rows[header_row + 1 :]:
@@ -117,7 +147,14 @@ def load_bom(path: str | Path) -> list[BomItem]:
         if any(k in (des + name) for k in ["合计", "总计", "total"]):
             continue
         fp = _norm(r[c_fp]) if c_fp is not None and c_fp < len(r) else ""
-        desc = _norm(r[c_desc]) if c_desc is not None and c_desc < len(r) else ""
+        desc_parts = []
+        if c_desc is not None and c_desc < len(r) and _norm(r[c_desc]):
+            desc_parts.append(_norm(r[c_desc]))
+        if c_mpn is not None and c_mpn < len(r) and _norm(r[c_mpn]):
+            desc_parts.append(_norm(r[c_mpn]))
+        if c_val is not None and c_val < len(r) and _norm(r[c_val]):
+            desc_parts.append(_norm(r[c_val]))
+        desc = " ".join(desc_parts)
         lcsc_raw = r[c_lcsc] if c_lcsc is not None and c_lcsc < len(r) else ""
         lcsc = _extract_lcsc(lcsc_raw) or _extract_lcsc(name)
         qty = _to_int(r[c_qty], 0) if c_qty is not None and c_qty < len(r) else 0
@@ -167,8 +204,8 @@ def _extract_pkg(text: str) -> str:
 
 
 def _norm_val_tokens(text: str) -> set[str]:
-    s = text.lower().replace("μ", "u").replace("µ", "u").replace("ω", "r").replace("ω", "r")
-    s = s.replace("kω", "k").replace("mω", "m").replace("ω", "")
+    s = text.lower().replace("μ", "u").replace("µ", "u")
+    s = s.replace("kω", "k").replace("mω", "m").replace("ω", "r")
     # Normalize capacitor/resistor values like 100nf, 0.1uf, 10k, 4.7k, 22pf, 100r, 22r
     toks = set(re.findall(r"\b\d+(?:\.\d+)?(?:pf|nf|uf|k|m|r|uh|mh|v|a)\b", s))
     if "0.1uf" in toks:
@@ -188,24 +225,28 @@ def _match_stock(bom: BomItem, stocks: list[StockItem]) -> Optional[StockItem]:
             if s.lcsc and s.lcsc == bom.lcsc:
                 return s
 
-    b_text = f"{bom.name} {bom.desc}"
-    b_mpns = [t.upper() for t in re.findall(r"[A-Za-z][A-Za-z0-9\-]{3,}", bom.name)]
+    b_text = f"{bom.name} {bom.desc} {bom.footprint}"
+    b_mpns = [t.upper() for t in re.findall(r"[A-Za-z0-9][A-Za-z0-9\-/]{4,}", f"{bom.name} {bom.desc}") if any(c.isalpha() for c in t) and any(c.isdigit() for c in t)]
     b_pkg = _extract_pkg(f"{bom.footprint} {bom.name}")
     b_vals = _norm_val_tokens(b_text)
     is_res = bom.designator.upper().startswith("R") and not bom.designator.upper().startswith("RT")
     is_cap = bom.designator.upper().startswith("C")
+    is_sw = bom.designator.upper().startswith(("SW", "KEY"))
+    is_conn = bom.designator.upper().startswith(("J", "P", "CN", "H"))
 
     best: tuple[int, Optional[StockItem]] = (0, None)
     for s in stocks:
         s_up = s.name.upper()
         s_cat = s.category
+        if is_res and any(x in s.name.upper() for x in ["NTC", "热敏", "排阻"]) and not any(x in b_text.upper() for x in ["NTC", "热敏", "排阻"]):
+            continue
         score = 0
         # 1. Exact MPN substring match (strongest)
         for mpn in b_mpns:
             base_mpn = mpn.split("-")[0]
-            if len(mpn) >= 4 and mpn in s_up:
+            if len(mpn) >= 5 and mpn in s_up:
                 score += 10
-            elif len(base_mpn) >= 4 and base_mpn in s_up:
+            elif len(base_mpn) >= 5 and base_mpn in s_up:
                 score += 6
         # 2. Passive value + package match (e.g. 0603 + 10k / 100nF)
         s_vals = _norm_val_tokens(s.name)
@@ -217,6 +258,21 @@ def _match_stock(bom: BomItem, stocks: list[StockItem]) -> Optional[StockItem]:
                     score += 4
         elif b_pkg and s_pkg and b_pkg == s_pkg and score >= 6:
             score += 2
+        # 3. Tactile switch dimension match (e.g. 4*4*1.5 / 4x4x1.5)
+        if is_sw and ("开关" in s_cat or "轻触开关" in s.name):
+            b_dims = re.findall(r"\d+\s*[\*x×]\s*\d+(?:\s*[\*x×]\s*\d+(?:\.\d+)?)?", b_text.lower())
+            for dm in b_dims:
+                norm_dm = re.sub(r"\s*[\*x×]\s*", "*", dm)
+                norm_sn = re.sub(r"\s*[\*x×]\s*", "*", s.name.lower())
+                if norm_dm in norm_sn:
+                    score += 9
+        # 4. Pin header / socket pitch & pin-count match (e.g. 2.54mm 4P / 04P)
+        if is_conn and ("连接器" in s_cat or "母座" in s.name or "排针" in s.name or "排座" in s.name):
+            if ("2.54" in b_text or "PM254" in b_text.upper()) and "2.54" in s.name:
+                b_pins = set(int(x) for x in re.findall(r"(?:^|[^0-9.])0?(\d{1,2})\s*P(?:IN|\b|[^0-9A-Z])", b_text.upper()))
+                s_pins = set(int(x) for x in re.findall(r"(?:^|[^0-9.])0?(\d{1,2})\s*P(?:IN|\b|[^0-9A-Z])", s.name.upper()))
+                if b_pins and (b_pins & s_pins):
+                    score += 8
 
         if score > best[0]:
             best = (score, s)
